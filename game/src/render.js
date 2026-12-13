@@ -2,7 +2,7 @@
 // sine strips and sparkle, a wooden dock with the fisher, and the rod, line,
 // bobber and fish that carry the action. Everything is drawn in code.
 
-import { PHASE, weather } from './state.js';
+import { PHASE, REPAIR_COST, weather } from './state.js';
 import { drawFish, drawShadowFish } from './fishart.js';
 import { speciesById } from './species.js';
 
@@ -68,29 +68,51 @@ function drawSky(ctx, state) {
   ctx.arc(sunX, sunY, 34, 0, Math.PI * 2);
   ctx.fill();
 
-  // A few flat dawn clouds drifting slowly.
-  ctx.fillStyle = storm ? 'rgba(40,46,58,0.75)' : 'rgba(255,205,170,0.5)';
+  // Layered dawn clouds drifting slowly: a darker base with lighter puffs
+  // stacked on top, kept clear of the HUD strip along the top edge.
   const drift = (state.animTime * 4) % 1400;
-  for (const [cx, cy, w] of [[180, 90, 220], [560, 60, 170], [1020, 120, 260]]) {
+  const cloudBase = storm ? 'rgba(36,42,54,0.85)' : 'rgba(255,190,150,0.45)';
+  const cloudTop = storm ? 'rgba(96,106,124,0.55)' : 'rgba(255,226,196,0.6)';
+  for (const [cx, cy, w] of [[180, 118, 220], [560, 92, 170], [1020, 140, 260]]) {
     const x = ((cx + drift) % 1450) - 80;
+    ctx.fillStyle = cloudBase;
     ctx.beginPath();
     ctx.ellipse(x, cy, w / 2, 13, 0, 0, Math.PI * 2);
-    ctx.ellipse(x + w * 0.22, cy - 8, w / 3, 11, 0, 0, Math.PI * 2);
+    ctx.ellipse(x + w * 0.24, cy + 3, w / 3, 10, 0, 0, Math.PI * 2);
+    ctx.ellipse(x - w * 0.26, cy + 4, w / 3.4, 9, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = cloudTop;
+    ctx.beginPath();
+    ctx.ellipse(x + w * 0.08, cy - 8, w / 3.2, 10, 0, 0, Math.PI * 2);
+    ctx.ellipse(x - w * 0.16, cy - 5, w / 4.2, 8, 0, 0, Math.PI * 2);
     ctx.fill();
   }
   if (storm) drawRain(ctx, state);
 }
 
 function drawRain(ctx, state) {
-  ctx.strokeStyle = 'rgba(200,215,230,0.4)';
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
   const t = state.animTime * 620;
-  for (let i = 0; i < 46; i += 1) {
+  // Slanted rain streaks across the whole frame.
+  ctx.strokeStyle = 'rgba(205,220,235,0.5)';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  for (let i = 0; i < 72; i += 1) {
     const x = ((i * 173 + t * 0.35) % 1320) - 20;
     const y = (i * 97 + t) % 720;
     ctx.moveTo(x, y);
-    ctx.lineTo(x - 5, y + 16);
+    ctx.lineTo(x - 6, y + 19);
+  }
+  ctx.stroke();
+  // Wind lines raking sideways through the sky.
+  ctx.strokeStyle = 'rgba(215,230,242,0.28)';
+  ctx.lineWidth = 2.5;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  for (let i = 0; i < 7; i += 1) {
+    const x = ((i * 311 + state.animTime * 260) % 1500) - 120;
+    const y = 90 + i * 42 + Math.sin(state.animTime * 2 + i) * 5;
+    ctx.moveTo(x, y);
+    ctx.quadraticCurveTo(x + 55, y - 6, x + 118, y + 2);
   }
   ctx.stroke();
 }
@@ -134,17 +156,25 @@ function drawHills(ctx, t) {
 
 function drawWater(ctx, state, shadows) {
   const t = state.animTime;
+  const storm = weather(state) === 'storm';
   const grad = ctx.createLinearGradient(0, VIEW.waterY, 0, VIEW.height);
-  grad.addColorStop(0, '#3d7ea6');
-  grad.addColorStop(0.18, '#2c6488');
-  grad.addColorStop(0.55, '#1d4a68');
-  grad.addColorStop(1, '#12334c');
+  if (storm) {
+    grad.addColorStop(0, '#2e5468');
+    grad.addColorStop(0.18, '#23465c');
+    grad.addColorStop(0.55, '#17364a');
+    grad.addColorStop(1, '#0e2738');
+  } else {
+    grad.addColorStop(0, '#3d7ea6');
+    grad.addColorStop(0.18, '#2c6488');
+    grad.addColorStop(0.55, '#1d4a68');
+    grad.addColorStop(1, '#12334c');
+  }
   ctx.fillStyle = grad;
   ctx.fillRect(0, VIEW.waterY, VIEW.width, VIEW.height - VIEW.waterY);
 
-  // Dawn light pooled under the sun.
+  // Dawn light pooled under the sun, muted when the storm covers it.
   const glow = ctx.createRadialGradient(940, 410, 10, 940, 410, 420);
-  glow.addColorStop(0, 'rgba(255,196,110,0.28)');
+  glow.addColorStop(0, storm ? 'rgba(200,205,200,0.1)' : 'rgba(255,196,110,0.28)');
   glow.addColorStop(1, 'rgba(255,196,110,0)');
   ctx.fillStyle = glow;
   ctx.fillRect(500, VIEW.waterY, 780, 260);
@@ -157,10 +187,11 @@ function drawWater(ctx, state, shadows) {
     drawShadowFish(ctx, x, s.y + Math.sin(t * 0.7 + s.phase) * 6, s.size, t * 3 + s.phase, s.flip);
   }
 
-  // Sine strips: layered wave lines that sell moving water.
+  // Sine strips: layered wave lines that sell moving water, brighter and
+  // choppier when the storm is up.
   for (let row = 0; row < 9; row += 1) {
     const y = VIEW.waterY + 12 + row * 34;
-    ctx.strokeStyle = `rgba(190,225,245,${0.16 - row * 0.012})`;
+    ctx.strokeStyle = `rgba(190,225,245,${0.16 - row * 0.012 + (storm ? 0.07 : 0)})`;
     ctx.lineWidth = 2;
     ctx.beginPath();
     for (let x = 0; x <= VIEW.width; x += 16) {
@@ -171,8 +202,9 @@ function drawWater(ctx, state, shadows) {
     ctx.stroke();
   }
 
-  // Specular sparkle: short bright dashes twinkling near the sun's reflection.
-  ctx.strokeStyle = 'rgba(255,232,180,0.75)';
+  // Specular sparkle: short bright dashes twinkling near the sun's reflection,
+  // gone grey when the storm covers the sun.
+  ctx.strokeStyle = storm ? 'rgba(215,228,238,0.45)' : 'rgba(255,232,180,0.75)';
   ctx.lineWidth = 2.5;
   ctx.beginPath();
   for (let i = 0; i < 26; i += 1) {
@@ -184,6 +216,20 @@ function drawWater(ctx, state, shadows) {
     ctx.lineTo(x + 12 + tw * 14, y);
   }
   ctx.stroke();
+
+  // Storm whitecaps: short broken crests scattered over the chop.
+  if (storm) {
+    ctx.strokeStyle = 'rgba(235,248,255,0.5)';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    for (let i = 0; i < 22; i += 1) {
+      const x = ((i * 211 + Math.floor(t * 3) * 37) % 1240) + 10;
+      const y = VIEW.waterY + 16 + ((i * 53) % 190);
+      ctx.moveTo(x, y);
+      ctx.quadraticCurveTo(x + 9, y - 3, x + 20, y);
+    }
+    ctx.stroke();
+  }
 
   // Surface line.
   ctx.strokeStyle = 'rgba(230,245,255,0.55)';
@@ -268,6 +314,18 @@ function drawFisher(ctx, state) {
   ctx.fill();
   ctx.fillStyle = '#8f4522';
   ctx.fillRect(x - 13, feetY - 76, 28, 5);
+  // Vest shading and a chest pocket so the torso reads at a glance.
+  ctx.fillStyle = 'rgba(60,26,8,0.28)';
+  ctx.beginPath();
+  ctx.moveTo(x + 4, feetY - 96);
+  ctx.lineTo(x + 14, feetY - 96);
+  ctx.lineTo(x + 17, feetY - 52);
+  ctx.lineTo(x + 5, feetY - 52);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(60,26,8,0.5)';
+  ctx.lineWidth = 1.6;
+  ctx.strokeRect(x - 10, feetY - 70, 10, 9);
   // Head, cap and beard.
   ctx.fillStyle = '#e8b48c';
   ctx.beginPath();
@@ -282,6 +340,9 @@ function drawFisher(ctx, state) {
   ctx.arc(x + 2, feetY - 113, 13.5, Math.PI, Math.PI * 2);
   ctx.fill();
   ctx.fillRect(x + 8, feetY - 115, 16, 4);
+  // Hat band.
+  ctx.fillStyle = '#17301f';
+  ctx.fillRect(x - 11, feetY - 116, 27, 3.5);
   // Arms reaching to the rod grip.
   ctx.strokeStyle = '#a34f28';
   ctx.lineWidth = 9;
@@ -332,7 +393,13 @@ function lineEnd(state) {
     const y = state.castFrom.y + (state.castTo.y - state.castFrom.y) * t - Math.sin(t * Math.PI) * 150;
     return { x, y };
   }
-  if (state.phase === PHASE.REELING) return { x: state.fishPos.x - 10, y: state.fishPos.y - 6 };
+  if (state.phase === PHASE.REELING && state.current) {
+    // The line ends at the fish's mouth — the left tip of the body, or the
+    // end of the long snout on a pike or muskie — never at its eye.
+    const size = 90 + state.current.kg * 22;
+    const snout = state.current.species.shape === 'pike' || state.current.species.shape === 'muskie';
+    return { x: state.fishPos.x - size * (snout ? 0.68 : 0.47), y: state.fishPos.y + size * 0.03 };
+  }
   if (state.phase === PHASE.WAITING || state.phase === PHASE.BITE) return { x: state.bobber.x, y: state.bobber.y - 4 };
   return null;
 }
@@ -374,11 +441,23 @@ function drawLineAndBobber(ctx, state) {
   if (state.phase === PHASE.REELING && state.current) {
     const size = 90 + state.current.kg * 22;
     const wag = state.animTime * 14;
+    const fishBottom = state.fishPos.y + size * 0.24;
+    if (fishBottom > VIEW.waterY) {
+      // The foam ring's back arc goes down behind the fish, so the body
+      // covers the middle of the ring and only its far side shows.
+      ctx.strokeStyle = 'rgba(235,248,255,0.5)';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.ellipse(state.fishPos.x, VIEW.waterY + 2, size * 0.52, 6, 0, Math.PI, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(235,248,255,0.3)';
+      ctx.beginPath();
+      ctx.ellipse(state.fishPos.x, VIEW.waterY + 3, size * 0.63, 7.5, 0, Math.PI, Math.PI * 2);
+      ctx.stroke();
+    }
     drawFish(ctx, state.current.species, state.fishPos.x, state.fishPos.y, size, wag, false);
     // Tint the submerged half so the fish reads as breaking the surface,
-    // clipped to the body so no rectangle edge shows, with a foam line
-    // where body meets water.
-    const fishBottom = state.fishPos.y + size * 0.24;
+    // clipped to the body so no rectangle edge shows.
     if (fishBottom > VIEW.waterY) {
       ctx.save();
       ctx.beginPath();
@@ -387,10 +466,12 @@ function drawLineAndBobber(ctx, state) {
       ctx.fillStyle = 'rgba(24,66,96,0.55)';
       ctx.fillRect(state.fishPos.x - size * 0.62, VIEW.waterY + 2, size * 1.24, fishBottom - VIEW.waterY);
       ctx.restore();
-      ctx.strokeStyle = 'rgba(235,248,255,0.85)';
-      ctx.lineWidth = 2.5;
+      // Only a thin front arc at the waterline crosses in front of the
+      // body, and it stops short of the head so it never crosses the eye.
+      ctx.strokeStyle = 'rgba(235,248,255,0.7)';
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
-      ctx.ellipse(state.fishPos.x, VIEW.waterY + 2, size * 0.42, 5, 0, 0, Math.PI * 2);
+      ctx.ellipse(state.fishPos.x, VIEW.waterY + 2, size * 0.42, 5, 0, 0, 2.35);
       ctx.stroke();
     }
   }
@@ -494,19 +575,25 @@ function drawHud(ctx, state, best) {
   panel(ctx, 0, 0, VIEW.width, 60, 0, 'rgba(8,18,30,0.78)');
   ctx.textBaseline = 'middle';
 
-  // Weather, top-left.
-  const w = weather(state);
-  ctx.font = `700 19px ${FONT}`;
-  ctx.textAlign = 'left';
-  ctx.fillStyle = '#cfe6f5';
-  const wLabel = w === 'calm' ? 'Weather: Calm' : w === 'windy' ? 'Weather: Windy' : 'Weather: Storm';
-  ctx.fillText(wLabel, 16, 31);
+  // While the day-complete modal is open the gameplay pills step aside and
+  // only the top bar (catch, today's earnings, day clock) stays up.
+  const modal = state.logOpen;
 
-  // Catch count and score, top-centre: the numbers the judge reads first.
+  // Weather, top-left.
+  if (!modal) {
+    const w = weather(state);
+    ctx.font = `700 19px ${FONT}`;
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#cfe6f5';
+    const wLabel = w === 'calm' ? 'Weather: Calm' : w === 'windy' ? 'Weather: Windy' : 'Weather: Storm';
+    ctx.fillText(wLabel, 16, 31);
+  }
+
+  // Catch count and today's earnings, top-centre: the numbers read first.
   ctx.textAlign = 'center';
   ctx.font = `800 26px ${FONT}`;
   ctx.fillStyle = '#ffffff';
-  ctx.fillText(`🐟 Catch: ${state.catchCount}    Score: $${state.score}`, VIEW.width / 2, 31);
+  ctx.fillText(`🐟 Catch: ${state.catchCount}    Today: $${state.score}`, VIEW.width / 2, 31);
 
   // Day and timer, top-right.
   ctx.textAlign = 'right';
@@ -514,37 +601,45 @@ function drawHud(ctx, state, best) {
   ctx.fillStyle = state.dayTime < 20 && state.phase !== PHASE.TITLE ? '#ff7a6b' : '#ffe9a8';
   ctx.fillText(`Day ${state.day}   ⏱ ${formatTime(state.dayTime)}`, VIEW.width - 16, 31);
 
-  // Bonus target under the strip.
-  if (state.phase !== PHASE.TITLE) {
+  // Bonus target under the strip: the first three catches of the bonus
+  // species pay double, and the pill counts them down.
+  if (state.phase !== PHASE.TITLE && !modal) {
     const bonus = speciesById(state.bonusId);
     ctx.textAlign = 'left';
     ctx.font = `700 17px ${FONT}`;
-    panel(ctx, 12, 68, 330, 30, 8, 'rgba(8,18,30,0.62)');
+    const bonusText = state.bonusLeft > 0
+      ? `★ Bonus: ${bonus.name} ×2 · ${state.bonusLeft} to go`
+      : `★ Bonus done: ${bonus.name} ×2`;
+    panel(ctx, 12, 68, ctx.measureText(bonusText).width + 24, 30, 8, 'rgba(8,18,30,0.62)');
     ctx.fillStyle = '#ffd94d';
-    ctx.fillText(`★ Bonus: ${bonus.name} ×2  (${state.bonusLeft} left)`, 22, 84);
+    ctx.fillText(bonusText, 24, 84);
   }
 
-  // Money, bottom-left.
-  panel(ctx, 12, VIEW.height - 58, 240, 46, 10, 'rgba(8,18,30,0.72)');
-  ctx.fillStyle = '#ffd94d';
-  ctx.beginPath();
-  ctx.arc(38, VIEW.height - 35, 13, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#8a6a10';
-  ctx.font = `900 16px ${FONT}`;
-  ctx.textAlign = 'center';
-  ctx.fillText('$', 38, VIEW.height - 34);
-  ctx.textAlign = 'left';
-  ctx.font = `800 24px ${FONT}`;
-  ctx.fillStyle = '#ffe9a8';
-  ctx.fillText(`$${state.money}`, 60, VIEW.height - 34);
+  if (!modal) {
+    // Wallet, bottom-left: the money that carries across days and pays
+    // for repairs. Today's earnings live in the top bar and reset daily.
+    panel(ctx, 12, VIEW.height - 58, 252, 46, 10, 'rgba(8,18,30,0.72)');
+    ctx.fillStyle = '#ffd94d';
+    ctx.beginPath();
+    ctx.arc(38, VIEW.height - 35, 13, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#8a6a10';
+    ctx.font = `900 16px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.fillText('$', 38, VIEW.height - 34);
+    ctx.textAlign = 'left';
+    ctx.font = `800 24px ${FONT}`;
+    ctx.fillStyle = '#ffe9a8';
+    ctx.fillText(`Wallet $${state.money}`, 60, VIEW.height - 34);
 
-  drawLineIcons(ctx, state);
+    drawLineIcons(ctx, state);
+    drawDepthPill(ctx, state);
+  }
   drawPhaseHint(ctx, state);
   if (state.phase === PHASE.CHARGING) drawPowerMeter(ctx, state);
   if (state.phase === PHASE.REELING) drawTensionBar(ctx, state);
-  if (state.toast) drawToast(ctx, state);
-  if (state.messageTime > 0 && state.message) drawMessage(ctx, state);
+  if (state.toast && !modal) drawToast(ctx, state);
+  if (state.messageTime > 0 && state.message && !modal) drawMessage(ctx, state);
 
   if (state.phase === PHASE.TITLE) drawTitle(ctx, state, best);
   if (state.logOpen) drawLogPanel(ctx, state);
@@ -565,21 +660,23 @@ function drawLineIcons(ctx, state) {
     const alive = i >= state.snapsUsed;
     const x = baseX + 52 + i * 38;
     const y = baseY + 30;
-    ctx.strokeStyle = alive ? '#ffd94d' : 'rgba(140,150,160,0.35)';
+    // A snapped segment is history: grayed right down so the live line
+    // segments are the ones that catch the eye.
+    ctx.strokeStyle = alive ? '#ffd94d' : 'rgba(130,140,150,0.18)';
     ctx.lineWidth = 3;
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(x - 10, y + 8);
     ctx.quadraticCurveTo(x, y - 12, x + 14, y - 10);
     ctx.stroke();
-    ctx.strokeStyle = alive ? 'rgba(245,250,255,0.9)' : 'rgba(140,150,160,0.3)';
+    ctx.strokeStyle = alive ? 'rgba(245,250,255,0.9)' : 'rgba(130,140,150,0.15)';
     ctx.lineWidth = 1.2;
     ctx.beginPath();
     ctx.moveTo(x + 14, y - 10);
     ctx.lineTo(x + 14, y + 2);
     ctx.stroke();
     if (!alive) {
-      ctx.strokeStyle = '#ff5a4d';
+      ctx.strokeStyle = 'rgba(255,90,77,0.55)';
       ctx.lineWidth = 2.5;
       ctx.beginPath();
       ctx.moveTo(x - 8, y - 8);
@@ -587,6 +684,21 @@ function drawLineIcons(ctx, state) {
       ctx.stroke();
     }
   }
+}
+
+function drawDepthPill(ctx, state) {
+  // While the line is in the water, the cast depth rides near the action:
+  // depth is what decides which species can bite.
+  if (state.phase !== PHASE.WAITING && state.phase !== PHASE.BITE && state.phase !== PHASE.REELING) return;
+  const anchorX = state.phase === PHASE.REELING ? state.fishPos.x : state.bobber.x;
+  const text = `Depth ${state.depth.toFixed(1)}m`;
+  ctx.font = `700 16px ${FONT}`;
+  const w = ctx.measureText(text).width + 24;
+  const x = Math.min(VIEW.width - w - 12, Math.max(12, anchorX - w / 2));
+  panel(ctx, x, 452, w, 28, 8, 'rgba(8,18,30,0.66)');
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#cfe6f5';
+  ctx.fillText(text, x + w / 2, 467);
 }
 
 function drawPhaseHint(ctx, state) {
@@ -639,7 +751,8 @@ function drawTensionBar(ctx, state) {
   const w = 420;
   const h = 26;
   const tension = Math.round(state.tension);
-  panel(ctx, x - 14, y - 62, w + 28, 108, 12, 'rgba(8,18,30,0.82)');
+  // 12 px of extra panel below the TENSION label so the text clears the edge.
+  panel(ctx, x - 14, y - 62, w + 28, 120, 12, 'rgba(8,18,30,0.82)');
   ctx.textAlign = 'center';
   ctx.font = `800 18px ${FONT}`;
   ctx.fillStyle = '#ffffff';
@@ -800,16 +913,27 @@ function drawLogPanel(ctx, state) {
   ctx.fillStyle = '#ffd94d';
   ctx.fillText(`$${total}`, px + pw - 40, totalY + 14);
 
-  // Shop rows.
+  // Shop rows. A repair the wallet cannot cover reads as unavailable:
+  // the row dims and the shortfall is spelled out.
   const shopY = totalY + 48;
-  panel(ctx, px + 30, shopY, pw - 60, 40, 10, state.money >= 500 && state.snapsUsed > 0 ? 'rgba(47,158,95,0.35)' : 'rgba(255,255,255,0.06)');
+  const affordable = state.money >= REPAIR_COST;
+  ctx.save();
+  if (!affordable) ctx.globalAlpha = 0.45;
+  panel(ctx, px + 30, shopY, pw - 60, 40, 10, affordable && state.snapsUsed > 0 ? 'rgba(47,158,95,0.35)' : 'rgba(255,255,255,0.06)');
   ctx.font = `700 20px ${FONT}`;
   ctx.textAlign = 'left';
   ctx.fillStyle = '#ffffff';
-  ctx.fillText(`[R]  Repair line — $500   (snaps used: ${state.snapsUsed}/3)`, px + 48, shopY + 21);
+  ctx.fillText(`[R]  Repair line — $${REPAIR_COST}   (snaps used: ${state.snapsUsed}/3)`, px + 48, shopY + 21);
+  ctx.restore();
+  ctx.font = `700 20px ${FONT}`;
   ctx.textAlign = 'right';
-  ctx.fillStyle = '#ffd94d';
-  ctx.fillText(`You have $${state.money}`, px + pw - 48, shopY + 21);
+  if (affordable) {
+    ctx.fillStyle = '#ffd94d';
+    ctx.fillText(`You have $${state.money}`, px + pw - 48, shopY + 21);
+  } else {
+    ctx.fillStyle = '#d97b6c';
+    ctx.fillText(`Need $${REPAIR_COST - state.money} more`, px + pw - 48, shopY + 21);
+  }
   panel(ctx, px + 30, shopY + 50, pw - 60, 40, 10, 'rgba(255,255,255,0.06)');
   ctx.textAlign = 'left';
   ctx.fillStyle = '#ffffff';
@@ -827,7 +951,7 @@ function drawGameOver(ctx, state, best) {
   ctx.fillText('The line snapped one time too many.', VIEW.width / 2, 262);
   ctx.font = `800 26px ${FONT}`;
   ctx.fillStyle = '#ffffff';
-  ctx.fillText(`Final score: $${state.score}`, VIEW.width / 2, 322);
+  ctx.fillText(`Today's earnings: $${state.score}   Wallet: $${state.money}`, VIEW.width / 2, 322);
   ctx.fillText(`Fish caught: ${state.catchCount}`, VIEW.width / 2, 362);
   ctx.fillText(state.biggestKg > 0 ? `Biggest fish: ${state.biggestName} · ${state.biggestKg.toFixed(1)} kg` : 'Biggest fish: none', VIEW.width / 2, 402);
   ctx.fillStyle = '#ffd94d';

@@ -103,7 +103,9 @@ function runGame() {
       step(state, STEP, input.held(), firstStep && pressed);
       firstStep = false;
       accumulator -= STEP;
-      if (state.phase === PHASE.GAMEOVER && state.score > best) {
+      // The personal best is a best day: bank it when a day is sold, and
+      // when a run ends mid-day.
+      if ((state.phase === PHASE.GAMEOVER || state.dayEnded) && state.score > best) {
         best = state.score;
         saveBest(best);
       }

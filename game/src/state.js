@@ -34,6 +34,8 @@ export function createState(rng) {
     dayTime: DAY_SECONDS,
     weatherIndex: 0,
     weatherTime: 0,
+    // money is the wallet: it carries across days and pays for repairs.
+    // score is today's earnings: it resets every morning.
     money: 0,
     score: 0,
     catchCount: 0,
@@ -109,6 +111,10 @@ export function startDay(state) {
   state.weatherIndex = 0;
   state.weatherTime = 0;
   state.dayEnded = false;
+  // Today resets each morning; the wallet (state.money) and the line's
+  // snap count carry over until a repair is bought.
+  state.score = 0;
+  state.catchCount = 0;
   resetLog(state);
   pickBonus(state);
   toIdle(state);
@@ -124,6 +130,7 @@ export function nextDay(state) {
 function toIdle(state) {
   state.phase = PHASE.IDLE;
   state.current = null;
+  state.depth = 0;
   state.tension = 0;
   state.progress = 0;
   state.redTime = 0;

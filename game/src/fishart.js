@@ -133,21 +133,47 @@ export function drawFish(ctx, species, x, y, size, wag, flip = false, alpha = 1)
   ctx.restore();
 }
 
-/** A dark underwater silhouette gliding beneath the surface. */
+/** A dark underwater silhouette gliding beneath the surface: forked tail,
+ *  dorsal fin and a pale eye dot, fainter the deeper it swims. */
 export function drawShadowFish(ctx, x, y, size, wag, flip) {
   ctx.save();
   ctx.translate(x, y);
   if (flip) ctx.scale(-1, 1);
-  ctx.fillStyle = 'rgba(6,24,32,0.5)';
+  // Depth fades the silhouette: near the surface it reads clearly, deep
+  // down it is barely a smudge.
+  const alpha = Math.max(0.16, 0.52 - (y - 460) * 0.0016);
+  ctx.fillStyle = `rgba(6,24,32,${alpha})`;
   const wagA = Math.sin(wag) * size * 0.08;
+  // Forked tail fin.
   ctx.beginPath();
   ctx.moveTo(size * 0.3, 0);
-  ctx.lineTo(size * 0.55, -size * 0.16 + wagA);
-  ctx.lineTo(size * 0.55, size * 0.16 + wagA);
+  ctx.lineTo(size * 0.58, -size * 0.2 + wagA);
+  ctx.lineTo(size * 0.5, wagA * 0.6);
+  ctx.lineTo(size * 0.58, size * 0.2 + wagA);
   ctx.closePath();
   ctx.fill();
+  // Dorsal fin.
   ctx.beginPath();
-  ctx.ellipse(0, 0, size / 2, size * 0.16, 0, 0, Math.PI * 2);
+  ctx.moveTo(-size * 0.06, -size * 0.13);
+  ctx.lineTo(size * 0.1, -size * 0.26);
+  ctx.lineTo(size * 0.28, -size * 0.12);
+  ctx.closePath();
+  ctx.fill();
+  // Body.
+  ctx.beginPath();
+  ctx.ellipse(0, 0, size / 2, size * 0.17, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // Pectoral fin.
+  ctx.beginPath();
+  ctx.moveTo(-size * 0.16, size * 0.08);
+  ctx.lineTo(-size * 0.02, size * 0.24);
+  ctx.lineTo(-size * 0.28, size * 0.2);
+  ctx.closePath();
+  ctx.fill();
+  // Eye dot, just lighter than the silhouette around it.
+  ctx.fillStyle = `rgba(190,225,240,${alpha * 0.85})`;
+  ctx.beginPath();
+  ctx.arc(-size * 0.33, -size * 0.04, Math.max(1.2, size * 0.022), 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 }
