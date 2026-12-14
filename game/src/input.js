@@ -1,11 +1,14 @@
-// Keyboard and mouse input. Space (or a held mouse button / touch) is the one
-// action the whole game hangs on; R repairs, L opens the catch log, Enter
-// starts the next day and P pauses. Presses are edge-triggered per step.
+// Keyboard and mouse input. Space (or a held mouse button / touch) is the
+// one action the whole game hangs on; 1-4 pick a spot, B opens the shop, L
+// the catch log, R repairs, Enter starts the next day and P pauses.
+// Presses are edge-triggered per step; clicks carry canvas coordinates so
+// the spot tabs and shop rows can be hit-tested.
 
 export function createInput(canvas) {
   const held = { action: false };
   const pressedQueue = [];
   const keyQueue = [];
+  const clickQueue = [];
 
   function pressAction() {
     if (!held.action) pressedQueue.push(true);
@@ -28,6 +31,11 @@ export function createInput(canvas) {
   });
   canvas.addEventListener('pointerdown', (event) => {
     event.preventDefault();
+    const rect = canvas.getBoundingClientRect();
+    clickQueue.push({
+      x: ((event.clientX - rect.left) / rect.width) * canvas.width,
+      y: ((event.clientY - rect.top) / rect.height) * canvas.height,
+    });
     pressAction();
   });
   window.addEventListener('pointerup', releaseAction);
@@ -37,5 +45,6 @@ export function createInput(canvas) {
     held: () => held.action,
     takePressed: () => pressedQueue.splice(0).length > 0,
     takeKeys: () => keyQueue.splice(0),
+    takeClicks: () => clickQueue.splice(0),
   };
 }

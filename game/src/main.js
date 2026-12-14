@@ -1,12 +1,15 @@
 // Boot and the one loop for Hook & Line: Deep Waters. Input is read every
 // frame, the world advances in fixed 1/60 s steps, and the renderer paints
-// what is there. ?seed=N fixes the lake; ?shot=cast|bite|reel|log stages a
-// screenshot scene, paints it twice and sets window.__shotReady.
+// what is there. Keys 1-4 pick a spot, B opens the tackle shop, L the
+// logbook, 5-0 buy tackle while the shop is up, and clicks land on the
+// spot tabs and shop rows. ?seed=N fixes the lake; ?shot=cast|bite|reel|log
+// stages a screenshot scene, paints it twice and sets window.__shotReady.
 
 import { createRng } from './rng.js';
-import { PHASE, createState, nextDay, repair, startRun, step } from './state.js';
+import { PHASE, buyBait, buyRod, createState, nextDay, repair, setSpot, startRun, step } from './state.js';
+import { BAITS, RODS, SPOTS } from './species.js';
 import { createInput } from './input.js';
-import { createRenderer } from './render.js';
+import { createRenderer, shopRows, spotTabRects } from './render.js';
 import { stageShot } from './shots.js';
 import { ensureAudio, sfx } from './audio.js';
 
@@ -52,6 +55,10 @@ function runShot(name) {
   requestAnimationFrame(paint);
 }
 
+function hit(rect, x, y) {
+  return x >= rect.x && x <= rect.x + rect.w && y >= rect.y && y <= rect.y + rect.h;
+}
+
 function runGame() {
   const input = createInput(canvas);
   let best = readBest();
@@ -66,7 +73,21 @@ function runGame() {
   function handleKeys() {
     for (const code of input.takeKeys()) {
       if (code === 'KeyR') repair(state);
-      else if (code === 'KeyL') {
+      else if (code.startsWith('Digit')) {
+        const digit = code.slice(5);
+        const spotIndex = SPOTS.findIndex((s) => s.key === digit);
+        if (spotIndex >= 0 && !state.logOpen) setSpot(state, SPOTS[spotIndex].id);
+        else if (state.logOpen) {
+          const buyIndex = ['5', '6', '7', '8', '9', '0'].indexOf(digit);
+          if (buyIndex >= 0 && buyIndex < RODS.length) buyRod(state, RODS[buyIndex].id);
+          else if (buyIndex >= RODS.length) buyBait(state, BAITS[buyIndex - RODS.length].id);
+        }
+      } else if (code === 'KeyB') {
+        if (state.phase === PHASE.IDLE || state.logOpen) {
+          state.logOpen = !state.logOpen;
+          sfx.ui();
+        }
+      } else if (code === 'KeyL') {
         if (state.phase !== PHASE.TITLE && state.phase !== PHASE.GAMEOVER) {
           state.logOpen = !state.logOpen;
           sfx.ui();
@@ -82,19 +103,46 @@ function runGame() {
     }
   }
 
+  // Clicks on spot tabs and shop rows are consumed here so the same press
+  // does not also start a cast or skip the sold day.
+  function handleClicks() {
+    let consumed = false;
+    for (const click of input.takeClicks()) {
+      if (state.logOpen) {
+        for (const row of shopRows(state)) {
+          if (!hit(row, click.x, click.y)) continue;
+          consumed = true;
+          if (row.action === 'rod') buyRod(state, row.id);
+          else if (row.action === 'bait') buyBait(state, row.id);
+          else if (row.action === 'repair') repair(state);
+          else if (row.action === 'nextday') nextDay(state);
+        }
+      } else if (state.phase === PHASE.IDLE) {
+        for (const rect of spotTabRects()) {
+          if (hit(rect, click.x, click.y)) {
+            setSpot(state, rect.spotId);
+            consumed = true;
+          }
+        }
+      }
+    }
+    return consumed;
+  }
+
   function frame(now) {
     requestAnimationFrame(frame);
     accumulator += Math.min((now - last) / 1000, MAX_FRAME);
     last = now;
     handleKeys();
-    const pressed = input.takePressed();
+    const clickConsumed = handleClicks();
+    const pressed = input.takePressed() && !clickConsumed;
     if (pressed) ensureAudio();
 
     if ((state.phase === PHASE.TITLE || state.phase === PHASE.GAMEOVER) && pressed) {
       startRun(state);
       announce('Fishing. Hold Space to cast.');
     } else if (state.logOpen && pressed && state.dayEnded) {
-      // Clicking through the sold day starts the next one.
+      // Space (not a shop click) clicks through the sold day.
       nextDay(state);
     }
 

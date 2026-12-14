@@ -1,9 +1,12 @@
-// Game state and rules for Hook & Line: Deep Waters. One day lasts 240 seconds;
-// hold to charge a cast, hook on the dunk, then reel against the tension bar.
-// Three line snaps are survivable, the fourth ends the run. Weather turns every
-// 60 seconds and a daily bonus species pays double for its first three catches.
+// Game state and rules for Hook & Line: Deep Waters. One day lasts 240
+// seconds and runs dawn to night; hold to charge a cast, hook on the dunk,
+// then reel against the tension bar. Three line snaps are survivable, the
+// fourth ends the run. Weather turns every 60 seconds, a daily bonus
+// species pays double for its first three catches, consecutive catches
+// build a combo price multiplier, and the wallet buys better rods, better
+// bait and line repairs at four fishing spots.
 
-import { SPECIES, biteWait, priceFor, rollSpecies, rollWeight, speciesById } from './species.js';
+import { BAITS, RODS, SPECIES, baitById, biteWait, priceFor, rodById, rollSpecies, rollWeight, speciesById, spotById } from './species.js';
 import { sfx } from './audio.js';
 
 export const DAY_SECONDS = 240;
@@ -11,6 +14,7 @@ export const MAX_SNAPS = 3;
 export const REPAIR_COST = 500;
 export const WEATHERS = ['calm', 'windy', 'storm'];
 export const WEATHER_SECONDS = 60;
+export const DAY_PHASES = ['dawn', 'noon', 'dusk', 'night'];
 
 export const PHASE = {
   TITLE: 'title',
@@ -34,8 +38,8 @@ export function createState(rng) {
     dayTime: DAY_SECONDS,
     weatherIndex: 0,
     weatherTime: 0,
-    // money is the wallet: it carries across days and pays for repairs.
-    // score is today's earnings: it resets every morning.
+    // money is the wallet: it carries across days and pays for tackle and
+    // repairs. score is today's earnings: it resets every morning.
     money: 0,
     score: 0,
     catchCount: 0,
@@ -45,6 +49,15 @@ export function createState(rng) {
     bonusId: 'perch',
     bonusLeft: 3,
     log: {},
+    // Depth systems: the spot being fished, the tackle owned and equipped,
+    // and the combo streak of consecutive catches.
+    spotId: 'dock',
+    ownedRods: { bamboo: true },
+    rodId: 'bamboo',
+    ownedBaits: { worm: true },
+    baitId: 'worm',
+    comboStreak: 0,
+    bestComboStreak: 0,
     power: 0,
     powerDir: 1,
     castT: 0,
@@ -94,6 +107,37 @@ export function weather(state) {
   return WEATHERS[state.weatherIndex % WEATHERS.length];
 }
 
+/** Seconds of the day already fished: the clock every other system reads. */
+export function elapsed(state) {
+  return DAY_SECONDS - state.dayTime;
+}
+
+/** Dawn, noon, dusk, night: four 60-second quarters of the day. */
+export function dayPhase(state) {
+  return DAY_PHASES[Math.min(3, Math.floor(elapsed(state) / 60))];
+}
+
+export function spot(state) {
+  return spotById(state.spotId);
+}
+
+export function rod(state) {
+  return rodById(state.rodId);
+}
+
+export function bait(state) {
+  return baitById(state.baitId);
+}
+
+/** Combo price multiplier: +0.1 per consecutive catch, capped at x1.5. */
+export function comboMult(state) {
+  return Math.min(1.5, 1 + 0.1 * state.comboStreak);
+}
+
+export function bestComboMult(state) {
+  return Math.min(1.5, 1 + 0.1 * state.bestComboStreak);
+}
+
 export function startRun(state) {
   state.day = 1;
   state.money = 0;
@@ -102,6 +146,13 @@ export function startRun(state) {
   state.biggestKg = 0;
   state.biggestName = '';
   state.snapsUsed = 0;
+  state.spotId = 'dock';
+  state.ownedRods = { bamboo: true };
+  state.rodId = 'bamboo';
+  state.ownedBaits = { worm: true };
+  state.baitId = 'worm';
+  state.comboStreak = 0;
+  state.bestComboStreak = 0;
   state.dayEnded = false;
   startDay(state);
 }
@@ -111,10 +162,12 @@ export function startDay(state) {
   state.weatherIndex = 0;
   state.weatherTime = 0;
   state.dayEnded = false;
-  // Today resets each morning; the wallet (state.money) and the line's
-  // snap count carry over until a repair is bought.
+  // Today resets each morning; the wallet, the tackle, the chosen spot and
+  // the line's snap count carry over until a repair is bought.
   state.score = 0;
   state.catchCount = 0;
+  state.comboStreak = 0;
+  state.bestComboStreak = 0;
   resetLog(state);
   pickBonus(state);
   toIdle(state);
@@ -124,7 +177,7 @@ export function nextDay(state) {
   state.day += 1;
   state.logOpen = false;
   startDay(state);
-  setMessage(state, `Day ${state.day} — the lake is calm and the fish are hungry.`);
+  setMessage(state, `Day ${state.day} — dawn breaks over ${spot(state).name}.`);
 }
 
 function toIdle(state) {
@@ -141,6 +194,21 @@ function toIdle(state) {
 function setMessage(state, text) {
   state.message = text;
   state.messageTime = 3.2;
+}
+
+export function setSpot(state, spotId) {
+  if (state.phase !== PHASE.IDLE) return false;
+  state.spotId = spotId;
+  sfx.ui();
+  setMessage(state, `${spot(state).name} — ${spotBlurb(spotId)}`);
+  return true;
+}
+
+function spotBlurb(spotId) {
+  if (spotId === 'lily') return 'shallow pads, panfish and a golden rumour.';
+  if (spotId === 'deep') return 'dark water, walleye and worse below.';
+  if (spotId === 'moon') return 'the reef wakes at dusk.';
+  return 'balanced water off the old boards.';
 }
 
 export function splashAt(state, x, y, count = 16, spread = 130) {
@@ -160,7 +228,9 @@ export function splashAt(state, x, y, count = 16, spread = 130) {
 }
 
 function beginCast(state) {
-  state.depth = Math.round(state.power * 30 * 10) / 10;
+  // Depth is power against the spot's deepest water: a full cast at Lily
+  // Bay still lands in the shallows.
+  state.depth = Math.round(state.power * spot(state).depthCap * 10) / 10;
   const drift = weather(state) === 'windy' ? state.rng.range(30, 90) : weather(state) === 'storm' ? state.rng.range(50, 130) : state.rng.range(-8, 8);
   const targetX = 430 + state.power * 640 + drift;
   state.castTo = { x: Math.min(1180, Math.max(440, targetX)), y: 398 };
@@ -174,10 +244,10 @@ function landCast(state) {
   state.bobber.x = state.castTo.x;
   state.bobber.y = 398;
   state.bobber.dip = 0;
-  const species = rollSpecies(state.rng, state.depth);
+  const species = rollSpecies(state.rng, state.depth, spot(state), dayPhase(state), bait(state));
   const kg = rollWeight(state.rng, species);
   state.current = { species, kg };
-  state.waitTotal = biteWait(state.rng, species);
+  state.waitTotal = biteWait(state.rng, species, bait(state));
   state.waitTime = 0;
   state.teases = [];
   const teaseCount = state.rng.int(1, 3);
@@ -212,8 +282,13 @@ function hookFish(state) {
   setMessage(state, `Hooked a ${state.current.species.name}! Ease off in the red.`);
 }
 
+function breakCombo(state) {
+  state.comboStreak = 0;
+}
+
 function snapLine(state) {
   state.snapsUsed += 1;
+  breakCombo(state);
   sfx.snap();
   splashAt(state, state.fishPos.x, 400, 10, 90);
   if (state.snapsUsed > MAX_SNAPS) {
@@ -227,6 +302,7 @@ function snapLine(state) {
 }
 
 function escapeFish(state, reason) {
+  breakCombo(state);
   sfx.escape();
   setMessage(state, reason);
   toIdle(state);
@@ -241,6 +317,12 @@ function landFish(state) {
     bonus = true;
     state.bonusLeft -= 1;
   }
+  // The combo multiplier the streak had earned before this catch prices it;
+  // landing the fish then extends the streak for the next one.
+  const mult = comboMult(state);
+  price = Math.round(price * mult);
+  state.comboStreak += 1;
+  state.bestComboStreak = Math.max(state.bestComboStreak, state.comboStreak);
   state.money += price;
   state.score += price;
   state.catchCount += 1;
@@ -252,7 +334,7 @@ function landFish(state) {
   row.count += 1;
   row.best = Math.max(row.best, kg);
   row.subtotal += price;
-  state.toast = { species, kg, price, bonus, age: 0 };
+  state.toast = { species, kg, price, bonus, mult, age: 0 };
   state.phase = PHASE.CAUGHT;
   state.messageTime = 0;
   state.caughtTime = 0;
@@ -274,6 +356,40 @@ export function repair(state) {
     return true;
   }
   return false;
+}
+
+/** Buy (or equip) a rod. Returns true when the purchase or equip went through. */
+export function buyRod(state, rodId) {
+  const item = rodById(rodId);
+  if (state.ownedRods[rodId]) {
+    state.rodId = rodId;
+    sfx.ui();
+    return true;
+  }
+  if (state.money < item.price) return false;
+  state.money -= item.price;
+  state.ownedRods[rodId] = true;
+  state.rodId = rodId;
+  sfx.coin();
+  setMessage(state, `${item.name} equipped — ${item.blurb}.`);
+  return true;
+}
+
+/** Buy (or equip) bait. Returns true when the purchase or equip went through. */
+export function buyBait(state, baitId) {
+  const item = baitById(baitId);
+  if (state.ownedBaits[baitId]) {
+    state.baitId = baitId;
+    sfx.ui();
+    return true;
+  }
+  if (state.money < item.price) return false;
+  state.money -= item.price;
+  state.ownedBaits[baitId] = true;
+  state.baitId = baitId;
+  sfx.coin();
+  setMessage(state, `${item.name} on the hook — ${item.blurb}.`);
+  return true;
 }
 
 /** held: Space/mouse currently down. pressed: went down this step. */
@@ -349,6 +465,7 @@ export function step(state, dt, held, pressed) {
 
 function stepReel(state, dt, held) {
   const species = state.current.species;
+  const gear = rod(state);
   state.surgeTime -= dt;
   if (state.surgeTime <= 0) {
     state.surge = state.rng.range(0.5, 1);
@@ -358,8 +475,8 @@ function stepReel(state, dt, held) {
   const pull = 14 + state.surge * 22 * (species.fight / 4);
   if (held) {
     state.tension += (46 + pull) * dt;
-    const inGreen = state.tension <= 58;
-    state.progress += (dt / species.fight) * (inGreen ? 1.55 : 0.75);
+    const inGreen = state.tension <= gear.greenEnd;
+    state.progress += (dt / species.fight) * (inGreen ? 1.55 : 0.75) * (1 + gear.reelBonus);
     state.reelTickTime -= dt;
     if (state.reelTickTime <= 0) { sfx.reelTick(); state.reelTickTime = 0.09; }
   } else {
@@ -369,7 +486,7 @@ function stepReel(state, dt, held) {
   state.tension = Math.max(0, Math.min(100, state.tension));
   state.progress = Math.max(0, Math.min(1, state.progress));
 
-  if (state.tension >= 82) state.redTime += dt;
+  if (state.tension >= gear.redStart) state.redTime += dt;
   else state.redTime = Math.max(0, state.redTime - dt * 2);
   if (state.tension <= 10) state.slackTime += dt;
   else state.slackTime = Math.max(0, state.slackTime - dt * 2);
@@ -398,4 +515,4 @@ function updateParticles(state, dt) {
   state.ripples = state.ripples.filter((r) => r.age < r.life);
 }
 
-export { speciesById };
+export { BAITS, RODS, speciesById };
