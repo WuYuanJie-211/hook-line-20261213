@@ -210,14 +210,36 @@ function drawDepthRuler(ctx, state) {
   ctx.font = `700 11px ${FONT}`;
   ctx.textAlign = 'right';
   ctx.fillStyle = 'rgba(210,235,250,0.85)';
+  const cap = spot(state).depthCap;
   for (let d = 0; d <= 30; d += 1) {
     const y = yFor(d);
     ctx.beginPath();
     ctx.moveTo(x - (d % 5 === 0 ? 7 : 3.5), y);
     ctx.lineTo(x, y);
     ctx.stroke();
-    if (d % 5 === 0) ctx.fillText(`${d}m`, x - 10, y + 1);
+    if (d % 5 === 0 && !(state.depth > 0 && Math.abs(d - state.depth) < 1.8) && Math.abs(d - cap) >= 1.5) ctx.fillText(`${d}m`, x - 10, y + 1);
   }
+  // Reachable band: water deeper than this spot's cap is dimmed out, so
+  // the ruler shows where a cast here can actually land.
+  if (cap < 30) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(1198, 400, 78, 262, 10);
+    ctx.clip();
+    ctx.fillStyle = 'rgba(4,10,18,0.52)';
+    ctx.fillRect(1198, yFor(cap), 78, 662 - yFor(cap));
+    ctx.restore();
+  }
+  ctx.strokeStyle = '#ffd94d';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(1202, yFor(cap));
+  ctx.lineTo(x, yFor(cap));
+  ctx.stroke();
+  ctx.font = `800 10.5px ${FONT}`;
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#ffd94d';
+  ctx.fillText(`max ${cap}m`, 1204, yFor(cap) + (cap >= 30 ? -8 : 9));
   if (state.depth > 0) {
     const y = yFor(Math.min(30, state.depth));
     ctx.fillStyle = '#ffd94d';
@@ -391,11 +413,13 @@ function drawWater(ctx, state, shadows) {
     const ky = 500 + Math.cos(t * 0.5) * 16;
     drawShadowFish(ctx, kx, ky, 92, t * 2.6, Math.cos(t * 0.35) < 0, speciesById('koi'));
   }
-  // The fish on the hook, turning toward the bait while it waits.
+  // The fish on the hook, turning toward the bait while it waits. It
+  // sits at the hook's real depth on the ruler's own mapping (408px at
+  // 0m, 652px at 30m), so the picture and the ruler agree.
   if ((state.phase === PHASE.WAITING || state.phase === PHASE.BITE) && state.current) {
     const bite = state.phase === PHASE.BITE;
     const fx = state.bobber.x - (bite ? 58 : 84);
-    const fy = 450 + Math.sin(t * 2.4) * 4;
+    const fy = 408 + (Math.min(30, state.depth) / 30) * 244 + Math.sin(t * 2.4) * 3;
     ctx.save();
     ctx.translate(fx, fy);
     ctx.rotate(bite ? -0.32 : -0.12);
@@ -895,15 +919,23 @@ function drawLineAndBobber(ctx, state) {
     ctx.quadraticCurveTo((tip.x + end.x) / 2, (tip.y + end.y) / 2 + sag, end.x, end.y);
     ctx.stroke();
     if (state.phase === PHASE.WAITING || state.phase === PHASE.BITE) {
-      ctx.strokeStyle = 'rgba(220,240,255,0.5)';
+      // The leader runs from the bobber all the way down to the fish's
+      // mouth at hook depth — the same depth-mapped y the fish is
+      // drawn at in drawWater.
+      const bite = state.phase === PHASE.BITE;
+      const fx = state.bobber.x - (bite ? 58 : 84);
+      const fy = 408 + (Math.min(30, state.depth) / 30) * 244 + Math.sin(state.animTime * 2.4) * 3;
+      const mouthX = state.current ? fx + 104 * mouthOffset(state.current.species) : end.x + 4;
+      const mouthY = state.current ? fy - 104 * 0.06 : end.y + 52;
+      ctx.strokeStyle = 'rgba(220,240,255,0.55)';
       ctx.beginPath();
       ctx.moveTo(end.x, end.y + 4);
-      ctx.lineTo(end.x + 4, end.y + 52);
+      ctx.lineTo(mouthX, mouthY);
       ctx.stroke();
       // The bait itself, a pale speck at the hook.
       ctx.fillStyle = 'rgba(245,230,190,0.9)';
       ctx.beginPath();
-      ctx.arc(end.x + 4, end.y + 54, 3, 0, Math.PI * 2);
+      ctx.arc(mouthX, mouthY, 3, 0, Math.PI * 2);
       ctx.fill();
     }
   }
@@ -955,9 +987,9 @@ function drawLineAndBobber(ctx, state) {
       ctx.ellipse(state.fishPos.x, VIEW.waterY + 2, size * 0.42, 5, 0, 0, 2.35);
       ctx.stroke();
     }
-    // Depth tag pinned under the fish, riding with it. Same wording as
-    // the waiting/bite tag below so the depth reads one way all day.
-    const tag = `Depth ${state.depth.toFixed(1)}m`;
+    // Depth tag pinned under the fish, riding with it. The fish is at
+    // the surface being landed, so the tag names where it was hooked.
+    const tag = `Hooked at ${state.depth.toFixed(1)}m`;
     ctx.font = `700 14px ${FONT}`;
     const tw = ctx.measureText(tag).width + 18;
     const tx = Math.min(VIEW.width - tw - 8, Math.max(8, state.fishPos.x - tw / 2));
@@ -1193,7 +1225,7 @@ function drawFlame(ctx, x, y, s) {
 
 function drawComboPill(ctx, state) {
   const mult = comboMult(state);
-  const text = `COMBO ×${mult.toFixed(1)}`;
+  const text = `COMBO ×${mult.toFixed(1)} · streak ${state.comboStreak}`;
   ctx.font = `800 17px ${FONT}`;
   const w = ctx.measureText(text).width + 44;
   const x = VIEW.width - 12 - w;
@@ -1316,11 +1348,13 @@ function drawPowerMeter(ctx, state) {
   const y = 520;
   const w = 360;
   const h = 24;
-  panel(ctx, x - 12, y - 40, w + 24, 86, 12, 'rgba(8,18,30,0.8)');
   ctx.font = `800 18px ${FONT}`;
+  const title = `CAST POWER  ·  Power ${Math.round(state.power * 100)}% → ${(state.power * spot(state).depthCap).toFixed(1)}m at ${spot(state).name}`;
+  const pw = Math.max(w + 24, ctx.measureText(title).width + 32);
+  panel(ctx, x + w / 2 - pw / 2, y - 40, pw, 86, 12, 'rgba(8,18,30,0.8)');
   ctx.textAlign = 'center';
   ctx.fillStyle = '#ffffff';
-  ctx.fillText(`CAST POWER  ·  Power ${Math.round(state.power * 100)}% → ${(state.power * spot(state).depthCap).toFixed(1)}m at ${spot(state).name}`, x + w / 2, y - 20);
+  ctx.fillText(title, x + w / 2, y - 20);
   ctx.fillStyle = 'rgba(255,255,255,0.15)';
   ctx.fillRect(x, y, w, h);
   const grad = ctx.createLinearGradient(x, 0, x + w, 0);
@@ -1348,10 +1382,11 @@ function drawTensionBar(ctx, state) {
   ctx.fillStyle = '#ffffff';
   const name = state.current ? `${state.current.species.name} · ${state.current.kg.toFixed(1)} kg` : '';
   ctx.fillText(name, x + w / 2, y - 42);
-  // Fish progress with its percentage.
+  // Fish progress with its percentage. Blue, so it never reads as the
+  // tension bar's green zone below it.
   ctx.fillStyle = 'rgba(255,255,255,0.15)';
   ctx.fillRect(x, y - 30, w, 10);
-  ctx.fillStyle = '#57c785';
+  ctx.fillStyle = '#57a7c7';
   ctx.fillRect(x, y - 30, w * state.progress, 10);
   ctx.font = `700 13px ${FONT}`;
   ctx.fillStyle = '#cfe6f5';
@@ -1375,12 +1410,14 @@ function drawTensionBar(ctx, state) {
   const nx = x + (w * state.tension) / 100;
   ctx.fillStyle = '#ffffff';
   ctx.beginPath();
-  ctx.moveTo(nx - 7, y - 8);
-  ctx.lineTo(nx + 7, y - 8);
-  ctx.lineTo(nx, y + 2);
+  ctx.moveTo(nx - 10, y - 12);
+  ctx.lineTo(nx + 10, y - 12);
+  ctx.lineTo(nx, y + 3);
   ctx.closePath();
   ctx.fill();
-  ctx.fillRect(nx - 1.5, y, 3, h);
+  // White stem through the full bar height, so the needle position is
+  // unmistakable against whichever zone it sits in.
+  ctx.fillRect(nx - 2, y, 4, h);
   ctx.font = `900 18px ${FONT}`;
   ctx.fillStyle = tension >= gear.redStart ? '#ff8a7a' : tension > gear.greenEnd ? '#ffd94d' : '#ffffff';
   ctx.fillText(`TENSION ${tension}% · ${zone}`, x + w / 2, y + h + 17);
@@ -1627,7 +1664,7 @@ function drawShop(ctx, state, x, y, w) {
     `$${REPAIR_COST}`, canRepair ? 'buy' : 'poor');
   const nextRow = rows.find((r) => r.action === 'nextday');
   shopRow(ctx, nextRow, state.dayEnded ? '[Enter] Start next day' : '[Enter] Sell & next day',
-    state.dayEnded ? `Day ${state.day} banked $${state.score}` : `Bank today\u2019s $${state.score} and sleep`, '▶', 'plain');
+    state.dayEnded ? `Day ${state.day} complete` : `Bank today\u2019s $${state.score} and sleep`, '▶', 'plain');
 }
 
 function drawGameOver(ctx, state, best) {
