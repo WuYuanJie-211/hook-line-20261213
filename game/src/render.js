@@ -160,7 +160,14 @@ function drawStars(ctx, state) {
 
 function drawClouds(ctx, state, pal, storm) {
   const drift = state.animTime * 3.2;
-  const clusters = [[210, 122, 1], [580, 96, 0.8], [1010, 148, 1.15], [820, 84, 0.65]];
+  // Clusters sit low enough that even the highest crest puff clears
+  // y=120, and the clip below guarantees no cloud pixel ever paints
+  // behind the spot tabs (which occupy y 66-108) at any drift offset.
+  const clusters = [[210, 172, 1], [580, 158, 0.8], [1010, 188, 1.15], [820, 154, 0.65]];
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 120, VIEW.width, VIEW.waterY - 120);
+  ctx.clip();
   // Main puffs plus smaller satellite puffs so the silhouette breaks up
   // like a real cumulus instead of reading as one flat ellipse.
   const puffs = [[0, 0, 86, 17], [-58, 5, 58, 13], [60, 4, 64, 14], [-24, -11, 52, 13], [30, -9, 46, 12], [2, -16, 38, 11], [-88, 9, 33, 9], [94, 8, 35, 10], [-42, -18, 25, 9], [54, -15, 23, 8]];
@@ -188,6 +195,7 @@ function drawClouds(ctx, state, pal, storm) {
     for (const [dx, dy, rx, ry] of puffs.slice(3, 6)) ctx.ellipse(x + dx * s, cy + dy * s - 9, rx * s * 0.5, ry * s * 0.55, 0, 0, Math.PI * 2);
     ctx.fill();
   }
+  ctx.restore();
 }
 
 // A fixed 0-30m ruler down the right edge of the water column, so cast
@@ -220,13 +228,16 @@ function drawDepthRuler(ctx, state) {
     if (d % 5 === 0 && !(state.depth > 0 && Math.abs(d - state.depth) < 1.8) && Math.abs(d - cap) >= 1.5) ctx.fillText(`${d}m`, x - 10, y + 1);
   }
   // Reachable band: water deeper than this spot's cap is dimmed out, so
-  // the ruler shows where a cast here can actually land.
+  // the ruler shows where a cast here can actually land. The overlay is
+  // deliberately heavy (0.72) so the lit 0-cap band still reads as a
+  // bright strip at thumbnail size; the gold cap line and its label are
+  // drawn after it and stay at full strength.
   if (cap < 30) {
     ctx.save();
     ctx.beginPath();
     ctx.roundRect(1198, 400, 78, 262, 10);
     ctx.clip();
-    ctx.fillStyle = 'rgba(4,10,18,0.52)';
+    ctx.fillStyle = 'rgba(4,10,20,0.72)';
     ctx.fillRect(1198, yFor(cap), 78, 662 - yFor(cap));
     ctx.restore();
   }
@@ -1140,7 +1151,10 @@ function drawHud(ctx, state, best) {
   ctx.textAlign = 'center';
   ctx.font = `800 27px ${FONT}`;
   ctx.fillStyle = '#ffffff';
-  ctx.fillText(`🐟 Catch: ${state.catchCount}    Today: $${state.score}`, VIEW.width / 2, 31);
+  // Once the day is sold, Wallet / Day's worth / Banked already carry
+  // the total, so the top bar drops "Today: $…" instead of repeating
+  // the same figure a fourth time. Catch count and Day/timer stay.
+  ctx.fillText(state.dayEnded ? `🐟 Catch: ${state.catchCount}` : `🐟 Catch: ${state.catchCount}    Today: $${state.score}`, VIEW.width / 2, 31);
   ctx.textAlign = 'right';
   ctx.font = `800 24px ${FONT}`;
   ctx.fillStyle = state.dayTime < 20 && state.phase !== PHASE.TITLE ? '#ff7a6b' : '#ffe9a8';
