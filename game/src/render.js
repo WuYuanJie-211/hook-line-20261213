@@ -5,7 +5,7 @@
 // deep channel, moonlit reef rocks. Everything is drawn in code and every
 // animation reads state.animTime, so a seeded frame always paints the same.
 
-import { PHASE, REPAIR_COST, bestComboMult, comboMult, dayPhase, rod, spot, weather } from './state.js';
+import { MAX_SNAPS, PHASE, REPAIR_COST, bestComboMult, comboMult, dayPhase, rod, spot, weather } from './state.js';
 import { drawFish, drawShadowFish } from './fishart.js';
 import { BAITS, RODS, SPECIES, speciesById, SPOTS } from './species.js';
 
@@ -77,6 +77,7 @@ function drawScene(ctx, state, shadows) {
   drawSky(ctx, state);
   drawRidges(ctx, state);
   drawWater(ctx, state, shadows);
+  drawDepthRuler(ctx, state);
   drawDockAndFisher(ctx, state);
   drawLineAndBobber(ctx, state);
   drawParticles(ctx, state);
@@ -160,20 +161,87 @@ function drawStars(ctx, state) {
 function drawClouds(ctx, state, pal, storm) {
   const drift = state.animTime * 3.2;
   const clusters = [[210, 122, 1], [580, 96, 0.8], [1010, 148, 1.15], [820, 84, 0.65]];
+  // Main puffs plus smaller satellite puffs so the silhouette breaks up
+  // like a real cumulus instead of reading as one flat ellipse.
+  const puffs = [[0, 0, 86, 17], [-58, 5, 58, 13], [60, 4, 64, 14], [-24, -11, 52, 13], [30, -9, 46, 12], [2, -16, 38, 11], [-88, 9, 33, 9], [94, 8, 35, 10], [-42, -18, 25, 9], [54, -15, 23, 8]];
   for (let c = 0; c < clusters.length; c += 1) {
     const [cx, cy, s] = clusters[c];
     const x = (((cx + drift * (0.7 + c * 0.18)) % 1520) + 1520) % 1520 - 120;
-    const puffs = [[0, 0, 86, 17], [-58, 5, 58, 13], [60, 4, 64, 14], [-24, -11, 52, 13], [30, -9, 46, 12], [2, -16, 38, 11]];
-    // Shaded underside first, then the lit tops.
+    // Body first, with a flattened belly so the base sits level.
     ctx.fillStyle = storm ? 'rgba(30,36,48,0.88)' : pal.cloudBase;
     ctx.beginPath();
     for (const [dx, dy, rx, ry] of puffs) ctx.ellipse(x + dx * s, cy + dy * s + 5, rx * s, ry * s, 0, 0, Math.PI * 2);
+    ctx.ellipse(x, cy + 12 * s, 104 * s, 8 * s, 0, 0, Math.PI * 2);
     ctx.fill();
+    // Stronger shaded underside: a darker band hugging the belly.
+    ctx.fillStyle = storm ? 'rgba(10,14,22,0.55)' : 'rgba(72,84,118,0.30)';
+    ctx.beginPath();
+    for (const [dx, dy, rx, ry] of puffs) ctx.ellipse(x + dx * s, cy + dy * s + 10, rx * s * 0.92, ry * s * 0.66, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Lit tops, then small bright crests on the highest puffs.
     ctx.fillStyle = storm ? 'rgba(84,94,112,0.6)' : pal.cloudTop;
     ctx.beginPath();
     for (const [dx, dy, rx, ry] of puffs) ctx.ellipse(x + dx * s, cy + dy * s - 4, rx * s * 0.82, ry * s * 0.8, 0, 0, Math.PI * 2);
     ctx.fill();
+    ctx.fillStyle = storm ? 'rgba(120,132,152,0.5)' : 'rgba(255,255,255,0.35)';
+    ctx.beginPath();
+    for (const [dx, dy, rx, ry] of puffs.slice(3, 6)) ctx.ellipse(x + dx * s, cy + dy * s - 9, rx * s * 0.5, ry * s * 0.55, 0, 0, Math.PI * 2);
+    ctx.fill();
   }
+}
+
+// A fixed 0-30m ruler down the right edge of the water column, so cast
+// depth reads against the lake itself. The gold marker rides at the
+// current cast/hook depth; the shop modal is free to cover the ruler.
+function drawDepthRuler(ctx, state) {
+  const x = 1254;
+  const top = 408;
+  const bottom = 652;
+  const yFor = (d) => top + (d / 30) * (bottom - top);
+  ctx.save();
+  panel(ctx, 1198, 400, 78, 262, 10, 'rgba(8,18,30,0.45)');
+  ctx.textBaseline = 'middle';
+  ctx.strokeStyle = 'rgba(200,230,250,0.55)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(x, top);
+  ctx.lineTo(x, bottom);
+  ctx.stroke();
+  ctx.font = `700 11px ${FONT}`;
+  ctx.textAlign = 'right';
+  ctx.fillStyle = 'rgba(210,235,250,0.85)';
+  for (let d = 0; d <= 30; d += 1) {
+    const y = yFor(d);
+    ctx.beginPath();
+    ctx.moveTo(x - (d % 5 === 0 ? 7 : 3.5), y);
+    ctx.lineTo(x, y);
+    ctx.stroke();
+    if (d % 5 === 0) ctx.fillText(`${d}m`, x - 10, y + 1);
+  }
+  if (state.depth > 0) {
+    const y = yFor(Math.min(30, state.depth));
+    ctx.fillStyle = '#ffd94d';
+    ctx.beginPath();
+    ctx.moveTo(x + 2, y);
+    ctx.lineTo(x + 13, y - 6);
+    ctx.lineTo(x + 13, y + 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#ffd94d';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(x - 14, y);
+    ctx.lineTo(x, y);
+    ctx.stroke();
+    ctx.font = `800 12px ${FONT}`;
+    const label = `${state.depth.toFixed(1)}m`;
+    const w = ctx.measureText(label).width + 10;
+    panel(ctx, x - 16 - w, y - 10, w, 20, 6, 'rgba(8,18,30,0.88)');
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#ffd94d';
+    ctx.fillText(label, x - 16 - w / 2, y + 1);
+  }
+  ctx.restore();
 }
 
 function pine(ctx, x, baseY, h, color) {
@@ -569,40 +637,80 @@ function drawDockAndFisher(ctx, state) {
   ctx.lineTo(154, DOCK.top);
   ctx.closePath();
   ctx.fill();
-  // Lantern on the end post: lit at dusk and night.
+  // Lantern on the end post: framed glass with cross bars, lit at dusk
+  // and night, cold grey glass by day.
   const ph = dayPhase(state);
   const lit = ph === 'dusk' || ph === 'night';
+  const lx = 309;
+  const ly = DOCK.top - 46;
   ctx.fillStyle = '#2c2118';
   ctx.fillRect(306, DOCK.top - 34, 6, 34);
   if (lit) {
-    const glow = ctx.createRadialGradient(309, DOCK.top - 44, 2, 309, DOCK.top - 44, 64);
+    const glow = ctx.createRadialGradient(lx, ly, 2, lx, ly, 64);
     glow.addColorStop(0, 'rgba(255,205,110,0.5)');
     glow.addColorStop(1, 'rgba(255,205,110,0)');
     ctx.fillStyle = glow;
-    ctx.fillRect(245, DOCK.top - 108, 128, 128);
+    ctx.fillRect(lx - 64, ly - 64, 128, 128);
   }
-  ctx.fillStyle = lit ? '#ffd98a' : '#5a6672';
-  ctx.fillRect(302, DOCK.top - 52, 14, 16);
+  const glass = ctx.createLinearGradient(0, ly - 12, 0, ly + 12);
+  if (lit) {
+    glass.addColorStop(0, '#ffe9a8');
+    glass.addColorStop(0.55, '#ffc95e');
+    glass.addColorStop(1, '#f59b3c');
+  } else {
+    glass.addColorStop(0, '#6a7684');
+    glass.addColorStop(0.55, '#525e6a');
+    glass.addColorStop(1, '#454f5a');
+  }
+  ctx.fillStyle = glass;
+  ctx.fillRect(lx - 8, ly - 12, 16, 24);
+  if (lit) {
+    ctx.fillStyle = '#fff3c8';
+    ctx.beginPath();
+    ctx.ellipse(lx, ly + 2, 3.2, 5.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffb060';
+    ctx.beginPath();
+    ctx.ellipse(lx, ly + 4, 1.8, 3.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
   ctx.strokeStyle = '#2c2118';
   ctx.lineWidth = 2;
-  ctx.strokeRect(302, DOCK.top - 52, 14, 16);
-  // The dock sign carries the game's name in the world.
+  ctx.strokeRect(lx - 8, ly - 12, 16, 24);
+  ctx.beginPath();
+  ctx.moveTo(lx, ly - 12);
+  ctx.lineTo(lx, ly + 12);
+  ctx.moveTo(lx - 8, ly);
+  ctx.lineTo(lx + 8, ly);
+  ctx.stroke();
+  ctx.fillStyle = '#2c2118';
+  ctx.beginPath();
+  ctx.moveTo(lx - 10, ly - 12);
+  ctx.lineTo(lx + 10, ly - 12);
+  ctx.lineTo(lx + 6, ly - 17);
+  ctx.lineTo(lx - 6, ly - 17);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillRect(lx - 2, ly - 21, 4, 4);
+  ctx.fillRect(lx - 10, ly + 12, 20, 4);
+  // The dock sign carries the game's name in the world, kept small and
+  // dark so it stays scenery rather than competing with the playfield.
   ctx.fillStyle = '#43301d';
   ctx.fillRect(18, DOCK.top - 64, 7, 64);
-  ctx.fillStyle = '#5d4226';
+  ctx.fillStyle = '#4a3319';
   ctx.beginPath();
-  ctx.roundRect(8, DOCK.top - 96, 168, 40, 5);
+  ctx.roundRect(12, DOCK.top - 90, 136, 33, 5);
   ctx.fill();
-  ctx.strokeStyle = '#2e2012';
+  ctx.strokeStyle = '#241708';
   ctx.lineWidth = 2;
   ctx.stroke();
   ctx.textAlign = 'center';
-  ctx.fillStyle = '#f2d492';
-  ctx.font = `900 17px ${FONT}`;
-  ctx.fillText('HOOK & LINE', 92, DOCK.top - 80);
-  ctx.font = `800 12px ${FONT}`;
-  ctx.fillStyle = '#cfe6f5';
-  ctx.fillText('· DEEP WATERS ·', 92, DOCK.top - 64);
+  ctx.fillStyle = '#e8c98a';
+  ctx.font = `900 14px ${FONT}`;
+  ctx.fillText('HOOK & LINE', 80, DOCK.top - 79);
+  ctx.font = `800 10px ${FONT}`;
+  ctx.fillStyle = '#a9c4d6';
+  ctx.fillText('· DEEP WATERS ·', 80, DOCK.top - 66);
 
   drawFisher(ctx, state);
   drawRod(ctx, state);
@@ -922,9 +1030,15 @@ function drawBiteMark(ctx, state) {
   ctx.fillStyle = '#ff3b2e';
   ctx.fillText('!', 0, 0);
   ctx.restore();
-  // No in-world "SPACE!" caption here: the bottom pill already carries
-  // "SPACE! Hook it now!", so the dunk keeps just the pulsing "!" mark
-  // and its shockwave ring.
+  // The caption sits at the action locus above the bobber; the bottom
+  // pill keeps the shorter "Hook it now!" so the two never duplicate.
+  ctx.font = '800 21px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.lineWidth = 5;
+  ctx.strokeStyle = '#5a0d08';
+  ctx.strokeText('SPACE!', x, y + 30);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText('SPACE!', x, y + 30);
 }
 
 function drawCaughtFish(ctx, state) {
@@ -973,7 +1087,7 @@ export function spotTabRects() {
   const gap = 8;
   const total = SPOTS.length * w + (SPOTS.length - 1) * gap;
   const x0 = VIEW.width / 2 - total / 2;
-  return SPOTS.map((s, i) => ({ spotId: s.id, x: x0 + i * (w + gap), y: 68, w, h: 34 }));
+  return SPOTS.map((s, i) => ({ spotId: s.id, x: x0 + i * (w + gap), y: 66, w, h: 42 }));
 }
 
 function drawHud(ctx, state, best) {
@@ -1009,8 +1123,11 @@ function drawHud(ctx, state, best) {
     drawLineIcons(ctx, state);
     drawControlsHint(ctx);
   }
+  // The banked pill sits below the shop panel, so it stays up in the
+  // modal too and the day-end banked total reads beside the shop.
+  if (modal) drawWalletPill(ctx, state);
   drawPhaseHint(ctx, state);
-  if (state.phase === PHASE.CHARGING) drawPowerMeter(ctx, state);
+  if (state.phase === PHASE.CHARGING || state.phase === PHASE.FLYING) drawPowerMeter(ctx, state);
   if (state.phase === PHASE.REELING) drawTensionBar(ctx, state);
   if (state.toast && !modal) drawToast(ctx, state);
   if (state.messageTime > 0 && state.message && !modal) drawMessage(ctx, state);
@@ -1033,9 +1150,13 @@ function drawSpotTabs(ctx, state) {
     ctx.roundRect(r.x, r.y, r.w, r.h, 9);
     ctx.stroke();
     ctx.textAlign = 'center';
-    ctx.font = `800 16.5px ${FONT}`;
+    ctx.font = `800 15.5px ${FONT}`;
     ctx.fillStyle = active ? '#241a08' : '#d8e8f4';
-    ctx.fillText(`${s.key} ${s.name}`, r.x + r.w / 2, r.y + r.h / 2 + 1);
+    ctx.fillText(`${s.key} ${s.name}`, r.x + r.w / 2, r.y + 16);
+    // The spot's reachable depth band, straight from its depth cap.
+    ctx.font = `700 12px ${FONT}`;
+    ctx.fillStyle = active ? 'rgba(36,26,8,0.78)' : '#9fd8f0';
+    ctx.fillText(`0–${s.depthCap}m`, r.x + r.w / 2, r.y + 33);
   }
 }
 
@@ -1096,7 +1217,10 @@ function drawWalletPill(ctx, state) {
   ctx.textAlign = 'left';
   ctx.font = `800 24px ${FONT}`;
   ctx.fillStyle = '#ffe9a8';
-  ctx.fillText(`Wallet $${state.money}`, 60, VIEW.height - 34);
+  // Banked money only: today's score joins the wallet as it is earned,
+  // so the banked part is the wallet minus today until the day ends.
+  const banked = state.dayEnded ? state.money : state.money - state.score;
+  ctx.fillText(`Banked $${banked}`, 60, VIEW.height - 34);
 }
 
 function drawTacklePill(ctx, state) {
@@ -1117,6 +1241,10 @@ function drawLineIcons(ctx, state) {
   ctx.textAlign = 'left';
   ctx.fillStyle = '#cfe6f5';
   ctx.fillText('LINE', baseX, baseY + 14);
+  // The snap count beside the arcs, so a combo reset has a visible cause.
+  ctx.font = `800 13px ${FONT}`;
+  ctx.fillStyle = state.snapsUsed > 0 ? '#ffb060' : '#cfe6f5';
+  ctx.fillText(`Snaps ${state.snapsUsed}/${MAX_SNAPS}`, baseX + 44, baseY + 14);
   for (let i = 0; i < 3; i += 1) {
     const alive = i >= state.snapsUsed;
     const x = baseX + 52 + i * 38;
@@ -1146,21 +1274,31 @@ function drawLineIcons(ctx, state) {
 }
 
 function drawControlsHint(ctx) {
-  ctx.font = `600 13.5px ${FONT}`;
+  // On its own dark plate so the hint stays readable over bright water.
+  ctx.font = `700 14px ${FONT}`;
+  const text = 'Hold SPACE cast · 1-4 spot · B shop · L log';
+  const w = ctx.measureText(text).width + 28;
+  panel(ctx, VIEW.width / 2 - w / 2, VIEW.height - 78, w, 27, 8, 'rgba(8,18,30,0.66)');
   ctx.textAlign = 'center';
-  ctx.fillStyle = 'rgba(220,238,250,0.85)';
-  ctx.fillText('Hold SPACE cast · 1-4 spot · B shop · L log', VIEW.width / 2, VIEW.height - 62);
+  ctx.fillStyle = '#e6f2fa';
+  ctx.fillText(text, VIEW.width / 2, VIEW.height - 64);
 }
 
 function drawPhaseHint(ctx, state) {
   if (state.phase === PHASE.TITLE || state.phase === PHASE.GAMEOVER || state.logOpen) return;
+  const gear = rod(state);
+  const reelHint = state.tension >= gear.redStart
+    ? 'LET GO — red zone!'
+    : state.tension > gear.greenEnd
+      ? 'Ease off — yellow zone!'
+      : 'Hold SPACE to reel!';
   const hints = {
     [PHASE.IDLE]: 'Hold SPACE to charge your cast',
     [PHASE.CHARGING]: 'Release to cast — deeper water, rarer fish!',
-    [PHASE.FLYING]: 'Nice cast…',
+    [PHASE.FLYING]: 'Watch the bobber…',
     [PHASE.WAITING]: 'Watch the bobber… wait for the hard dunk',
-    [PHASE.BITE]: 'SPACE! Hook it now!',
-    [PHASE.REELING]: 'Hold SPACE to reel — ease off in the red!',
+    [PHASE.BITE]: 'Hook it now!',
+    [PHASE.REELING]: reelHint,
     [PHASE.CAUGHT]: 'Landed!',
   };
   const text = hints[state.phase];
@@ -1182,7 +1320,7 @@ function drawPowerMeter(ctx, state) {
   ctx.font = `800 18px ${FONT}`;
   ctx.textAlign = 'center';
   ctx.fillStyle = '#ffffff';
-  ctx.fillText(`CAST POWER  ·  Depth ${Math.round(state.power * spot(state).depthCap)} m at ${spot(state).name}`, x + w / 2, y - 20);
+  ctx.fillText(`CAST POWER  ·  Power ${Math.round(state.power * 100)}% → ${(state.power * spot(state).depthCap).toFixed(1)}m at ${spot(state).name}`, x + w / 2, y - 20);
   ctx.fillStyle = 'rgba(255,255,255,0.15)';
   ctx.fillRect(x, y, w, h);
   const grad = ctx.createLinearGradient(x, 0, x + w, 0);
@@ -1228,6 +1366,12 @@ function drawTensionBar(ctx, state) {
   ctx.strokeStyle = 'rgba(255,255,255,0.75)';
   ctx.lineWidth = 2;
   ctx.strokeRect(x, y, w, h);
+  // Tick marks at the rod's zone boundaries, so the safe window is
+  // readable before the needle reaches it.
+  ctx.fillStyle = 'rgba(255,255,255,0.92)';
+  for (const boundary of [gear.greenEnd, gear.redStart]) {
+    ctx.fillRect(x + (w * boundary) / 100 - 1, y - 6, 2, h + 12);
+  }
   const nx = x + (w * state.tension) / 100;
   ctx.fillStyle = '#ffffff';
   ctx.beginPath();
@@ -1336,7 +1480,7 @@ function drawLogShopPanel(ctx, state) {
   ctx.font = `700 16px ${FONT}`;
   ctx.textAlign = 'center';
   ctx.fillStyle = '#9fd8f0';
-  ctx.fillText(state.dayEnded ? 'Click a shop row or press 5-0 to buy' : '[L] Back to fishing      [Enter] Sell & start next day      Click a shop row or press 5-0 to buy', VIEW.width / 2, py + ph - 18);
+  ctx.fillText(state.dayEnded ? 'Click a shop row or press 5-9, 0, R to buy' : '[L] Back to fishing      [Enter] Sell & start next day      Click a shop row or press 5-9, 0, R to buy', VIEW.width / 2, py + ph - 18);
 }
 
 function drawLogbook(ctx, state, x, y, w) {
@@ -1376,6 +1520,14 @@ function drawLogbook(ctx, state, x, y, w) {
     ctx.font = `600 14.5px ${FONT}`;
     ctx.fillStyle = caught ? '#cfe6f5' : 'rgba(190,205,220,0.45)';
     ctx.fillText(caught ? `Best ${entry.best.toFixed(1)}kg · ×${entry.count}` : 'Not caught yet', cx + 86, cy + 40);
+    // Once the day's bonus is fully claimed, the bonus species row
+    // carries the receipt so the x2 payouts in its subtotal explain
+    // themselves.
+    if (caught && species.id === state.bonusId && state.bonusLeft === 0) {
+      ctx.font = `700 12px ${FONT}`;
+      ctx.fillStyle = '#ffd94d';
+      ctx.fillText('★ x2 bonus claimed', cx + 86, cy + 55);
+    }
     if (caught) {
       ctx.textAlign = 'right';
       ctx.font = `800 16px ${FONT}`;
@@ -1401,13 +1553,15 @@ function drawLogbook(ctx, state, x, y, w) {
 function shopRow(ctx, row, title, detail, right, tone) {
   const fills = {
     buy: 'rgba(47,158,95,0.32)',
+    equipped: 'rgba(201,163,92,0.22)',
     owned: 'rgba(255,255,255,0.08)',
     poor: 'rgba(255,255,255,0.04)',
     plain: 'rgba(255,255,255,0.06)',
   };
   panel(ctx, row.x, row.y, row.w, row.h, 9, fills[tone] || fills.plain);
-  if (tone === 'buy') {
-    ctx.strokeStyle = '#57c785';
+  // Green border: affordable now. Gold border: equipped or on the hook.
+  if (tone === 'buy' || tone === 'equipped') {
+    ctx.strokeStyle = tone === 'buy' ? '#57c785' : '#ffd94d';
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.roundRect(row.x, row.y, row.w, row.h, 9);
@@ -1424,7 +1578,7 @@ function shopRow(ctx, row, title, detail, right, tone) {
   ctx.fillText(detail, row.x + 14, row.y + 35);
   ctx.textAlign = 'right';
   ctx.font = `900 19px ${FONT}`;
-  ctx.fillStyle = tone === 'buy' ? '#8ff0b3' : tone === 'owned' ? '#ffd94d' : '#d8e8f4';
+  ctx.fillStyle = tone === 'buy' ? '#8ff0b3' : tone === 'owned' || tone === 'equipped' ? '#ffd94d' : '#d8e8f4';
   ctx.fillText(right, row.x + row.w - 14, row.y + 23);
   ctx.restore();
 }
@@ -1448,9 +1602,10 @@ function drawShop(ctx, state, x, y, w) {
     const owned = state.ownedRods[item.id];
     const equipped = state.rodId === item.id;
     const afford = state.money >= item.price;
-    shopRow(ctx, rodRows[i], `[${5 + i}] ${item.name}`, item.blurb,
+    const detail = afford || owned ? item.blurb : `${item.blurb} · need $${item.price - state.money} more`;
+    shopRow(ctx, rodRows[i], `[${5 + i}] ${item.name}`, detail,
       equipped ? 'EQUIPPED' : owned ? 'OWNED' : `$${item.price}`,
-      equipped || owned ? 'owned' : afford ? 'buy' : 'poor');
+      equipped ? 'equipped' : owned ? 'owned' : afford ? 'buy' : 'poor');
   });
   const baitLabelY = rodRows[2].y + 58;
   ctx.font = `700 14px ${FONT}`;
@@ -1461,13 +1616,14 @@ function drawShop(ctx, state, x, y, w) {
     const owned = state.ownedBaits[item.id];
     const equipped = state.baitId === item.id;
     const afford = state.money >= item.price;
-    shopRow(ctx, baitRows[i], `[${['8', '9', '0'][i]}] ${item.name}`, item.blurb,
+    const detail = afford || owned ? item.blurb : `${item.blurb} · need $${item.price - state.money} more`;
+    shopRow(ctx, baitRows[i], `[${['8', '9', '0'][i]}] ${item.name}`, detail,
       equipped ? 'ON HOOK' : owned ? 'OWNED' : `$${item.price}`,
-      equipped || owned ? 'owned' : afford ? 'buy' : 'poor');
+      equipped ? 'equipped' : owned ? 'owned' : afford ? 'buy' : 'poor');
   });
   const repairRow = rows.find((r) => r.action === 'repair');
   const canRepair = state.snapsUsed > 0 && state.money >= REPAIR_COST;
-  shopRow(ctx, repairRow, '[R] Repair line', `Snaps used: ${state.snapsUsed}/3${state.money < REPAIR_COST && state.snapsUsed > 0 ? ` · need $${REPAIR_COST - state.money} more` : ''}`,
+  shopRow(ctx, repairRow, '[R] Repair line', `Snaps used: ${state.snapsUsed}/${MAX_SNAPS}${state.money < REPAIR_COST ? ` · need $${REPAIR_COST - state.money} more` : ''}`,
     `$${REPAIR_COST}`, canRepair ? 'buy' : 'poor');
   const nextRow = rows.find((r) => r.action === 'nextday');
   shopRow(ctx, nextRow, state.dayEnded ? '[Enter] Start next day' : '[Enter] Sell & next day',
