@@ -847,8 +847,9 @@ function drawLineAndBobber(ctx, state) {
       ctx.ellipse(state.fishPos.x, VIEW.waterY + 2, size * 0.42, 5, 0, 0, 2.35);
       ctx.stroke();
     }
-    // Depth tag pinned under the fish, riding with it.
-    const tag = `${state.depth.toFixed(1)}m deep`;
+    // Depth tag pinned under the fish, riding with it. Same wording as
+    // the waiting/bite tag below so the depth reads one way all day.
+    const tag = `Depth ${state.depth.toFixed(1)}m`;
     ctx.font = `700 14px ${FONT}`;
     const tw = ctx.measureText(tag).width + 18;
     const tx = Math.min(VIEW.width - tw - 8, Math.max(8, state.fishPos.x - tw / 2));
@@ -921,13 +922,9 @@ function drawBiteMark(ctx, state) {
   ctx.fillStyle = '#ff3b2e';
   ctx.fillText('!', 0, 0);
   ctx.restore();
-  ctx.font = '800 21px system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.lineWidth = 5;
-  ctx.strokeStyle = '#5a0d08';
-  ctx.strokeText('SPACE!', x, y + 30);
-  ctx.fillStyle = '#ffffff';
-  ctx.fillText('SPACE!', x, y + 30);
+  // No in-world "SPACE!" caption here: the bottom pill already carries
+  // "SPACE! Hook it now!", so the dunk keeps just the pulsing "!" mark
+  // and its shockwave ring.
 }
 
 function drawCaughtFish(ctx, state) {
@@ -1339,7 +1336,7 @@ function drawLogShopPanel(ctx, state) {
   ctx.font = `700 16px ${FONT}`;
   ctx.textAlign = 'center';
   ctx.fillStyle = '#9fd8f0';
-  ctx.fillText(state.dayEnded ? '[Enter] Start the next day      Click a shop row or press 5-8 to buy' : '[L] Back to fishing      [Enter] Sell & start next day      Click a shop row or press 5-8 to buy', VIEW.width / 2, py + ph - 18);
+  ctx.fillText(state.dayEnded ? 'Click a shop row or press 5-0 to buy' : '[L] Back to fishing      [Enter] Sell & start next day      Click a shop row or press 5-0 to buy', VIEW.width / 2, py + ph - 18);
 }
 
 function drawLogbook(ctx, state, x, y, w) {
@@ -1366,7 +1363,12 @@ function drawLogbook(ctx, state, x, y, w) {
       ctx.roundRect(cx, cy, colW, rowH, 9);
       ctx.stroke();
     }
-    drawFish(ctx, species, cx + 44, cy + rowH / 2, 66, state.animTime * 4 + i * 1.3, false, 1, !caught);
+    // Fit the whole fish inside the card: the longest snout (pike and
+    // muskie) reaches 0.74 of body length left of centre, catfish
+    // whiskers 0.70, and the koi's veil tail 0.72 right, so a 52px fish
+    // centred at cx+46 keeps every species clear of the card's left
+    // border and of the name text starting at cx+86.
+    drawFish(ctx, species, cx + 46, cy + rowH / 2, 52, state.animTime * 4 + i * 1.3, false, 1, !caught);
     ctx.textAlign = 'left';
     ctx.font = `800 16.5px ${FONT}`;
     ctx.fillStyle = caught ? '#ffffff' : 'rgba(190,205,220,0.55)';
